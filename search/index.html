@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Find a RastaConverter picture</title>
+<meta name="description" content="Give it a picture and get the Atari 8-bit .xex that shows it.">
+<style>
+:root{color-scheme:light dark;--bg:#f4f3ee;--fg:#1d1f23;--mute:#5d6169;--line:#c9c7bd;--card:#fff;--acc:#9a3b12;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#17181b;--fg:#ecebe5;--mute:#a3a6ad;--line:#3b3d43;--card:#202226;--acc:#f0955f;--on:#17181b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 16px 64px}
+h1{font-size:1.7rem;line-height:1.2;margin:0 0 6px;text-wrap:balance}p{margin:0 0 16px;max-width:65ch}.mute{color:var(--mute)}
+a{color:var(--acc)}:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#drop{display:flex;gap:18px;align-items:center;flex-wrap:wrap;border:2px dashed var(--line);border-radius:6px;padding:20px;background:var(--card)}
+#drop.over{border-color:var(--acc)}#drop p{margin:0;flex:1 1 240px}
+#shown{max-width:200px;max-height:150px;display:block}
+.btn{display:inline-block;font:inherit;font-weight:600;background:var(--acc);color:var(--on);border:0;border-radius:4px;padding:9px 16px;cursor:pointer;text-decoration:none}
+#file{position:absolute;opacity:0;width:1px;height:1px}#file:focus-visible+label{outline:3px solid var(--acc);outline-offset:2px}
+#status{min-height:1.5em;margin:18px 0 12px}
+ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:16px}
+li.r{background:var(--card);border:1px solid var(--line);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+li.first{grid-column:span 2;grid-row:span 2}@media(max-width:560px){li.first{grid-column:auto}}
+li.r img{width:100%;aspect-ratio:7/5;display:block;image-rendering:pixelated;background:#000}
+.t{padding:10px 12px 12px;display:grid;gap:4px}.t b{overflow-wrap:anywhere;line-height:1.3}.t span,.t li{font-size:.875rem}
+.t ul{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Find a RastaConverter picture</h1>
+<p>Give it a picture and get the Atari 8-bit <code>.xex</code> that shows it. A screenshot works, and so does the original photo.</p>
+<div id="drop"><img id="shown" alt="Your picture" hidden>
+<p>Drop or paste a picture here.<br><span class="mute">It stays on your computer. Nothing is uploaded.</span></p>
+<input type="file" id="file" accept="image/*"><label class="btn" for="file">Choose a picture</label></div>
+<p id="status" role="status">Loading the picture index…</p>
+<ol id="out"></ol>
+<p class="mute" style="margin-top:32px">This finds the same picture, even if it was resized, cropped or recoloured. It can't find other pictures of the same subject. Pictures come from the <a href="https://github.com/ivop/rc-archive">RastaConverter Archive</a>.</p>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), worker = new Worker('worker.js'), say = t => { $('status').textContent = t; };
+let id = 0, total = 0, busy = false, url;
+const root = '../', link = f => root + f.split('/').map(encodeURIComponent).join('/'), png = f => link(f.slice(0, -4) + '.png');
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const name = f => f.split('/').pop().slice(0, -4), author = f => f.startsWith('authors/') ? 'by ' + f.split('/')[1] : 'author not recorded';
+function get(f, text, cls) { return el('a', {href: link(f), download: f.split('/').pop(), className: cls || '', textContent: text}); }
+worker.onmessage = ({data: d}) => {
+  if (d.error) return say(d.error);
+  if (d.ready) { total = d.ready; if (!busy) say(total.toLocaleString() + ' pictures ready to search.'); return; }
+  if (d.id !== id) return; busy = false;
+  const sure = d.groups[0][0].score >= .47;
+  say(sure ? 'Best match first.' : 'No clear match. The picture may not be in the archive; these are the closest.');
+  $('out').replaceChildren(...d.groups.map((g, k) => {
+    const f = g[0].file, t = el('div', {className: 't'}, el('b', {textContent: name(f)}), el('span', {className: 'mute', textContent: author(f)}));
+    if (k === 0 && sure) t.append(el('div', {}, get(f, 'Download .xex', 'btn'))); else t.append(el('span', {}, get(f, 'Download .xex')));
+    if (g.length > 1) t.append(el('span', {className: 'mute', textContent: 'Other versions:'}), el('ul', {}, ...g.slice(1).map(x => el('li', {}, get(x.file, name(x.file))))));
+    return el('li', {className: 'r' + (k === 0 && sure ? ' first' : '')}, el('img', {src: png(f), alt: '', width: 336, height: 240}), t);
+  }));
+};
+worker.onerror = () => { busy = false; say('The search stopped working. Reload the page to try again.'); };
+async function look(blob) {
+  if (!blob) return; const me = ++id; busy = true; $('out').replaceChildren(); say('Searching…');
+  if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob);
+  const im = new Image(); im.src = url;
+  try { await im.decode(); } catch (e) { if (me === id) { busy = false; say("That file isn't a picture this browser can open. Try a PNG or JPEG."); } return; }
+  if (me !== id) return; $('shown').src = url; $('shown').hidden = false;
+  let src = im, w = im.naturalWidth || 400, h = im.naturalHeight || 300; const k = Math.min(1, 400 / Math.max(w, h)), W = Math.max(8, Math.round(w * k)), H = Math.max(8, Math.round(h * k));
+  const shrink = (a, b) => { const c = document.createElement('canvas'); c.width = a; c.height = b; const x = c.getContext('2d', {willReadFrequently: true}); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, a, b); src = c; return x; };
+  while (w > 2 * W && h > 2 * H) { w = Math.round(w / 2); h = Math.round(h / 2); shrink(w, h); } // halving first avoids speckle
+  const d = shrink(W, H).getImageData(0, 0, W, H).data; worker.postMessage({id: me, data: d, w: W, h: H}, [d.buffer]);
+}
+$('file').onchange = e => { look(e.target.files[0]); e.target.value = ''; };
+addEventListener('paste', e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/')); if (f) look(f); else say('There is no picture on the clipboard. Copy the picture itself, not its link.'); });
+let depth = 0; const over = v => $('drop').classList.toggle('over', v);
+addEventListener('dragenter', () => { depth++; over(true); }); addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; over(false); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); depth = 0; over(false); const f = e.dataTransfer.files[0]; if (f) look(f); else say('That drop had no picture file in it. Save the picture first, then drop the file.'); });
+</script>
+</body>
+</html>
